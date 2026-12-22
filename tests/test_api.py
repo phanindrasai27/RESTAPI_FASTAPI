@@ -8,7 +8,8 @@ import app as api
 @pytest.fixture()
 def client(monkeypatch):
     collection = mongomock.MongoClient()["server_db"]["servers"]
-    monkeypatch.setattr(api, "servers_collection", collection)
+    collection.create_index("id", unique=True)
+    monkeypatch.setattr(api, "get_collection", lambda: collection)
     return TestClient(api.app)
 
 
@@ -52,7 +53,15 @@ def test_update_replaces_a_server(client):
 
 
 def test_update_unknown_id_is_404(client):
-    assert client.put("/servers/missing", json=SERVER).status_code == 404
+    assert client.put("/servers/missing", json={**SERVER, "id": "missing"}).status_code == 404
+
+
+def test_update_rejects_a_body_id_that_differs_from_the_path(client):
+    client.post("/servers/", json=SERVER)
+    mismatched = client.put("/servers/srv-1", json={**SERVER, "id": "srv-9"})
+    assert mismatched.status_code == 422
+    assert client.get("/servers/", params={"id": "srv-1"}).json() == [SERVER]
+    assert client.get("/servers/", params={"id": "srv-9"}).status_code == 404
 
 
 def test_delete_removes_a_server(client):

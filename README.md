@@ -30,10 +30,10 @@ streamlit run streamlit_app.py
 
 | Method | Path | What it does |
 | --- | --- | --- |
-| `POST` | `/servers/` | Create a server. Returns 409 if the `id` already exists. |
+| `POST` | `/servers/` | Create a server. Returns 409 if the `id` already exists; a unique index enforces that, not just a check. |
 | `GET` | `/servers/` | List every server. |
-| `GET` | `/servers/?id=<id>` | Return one server, or 404. |
-| `PUT` | `/servers/{id}` | Replace a server, or 404. |
+| `GET` | `/servers/?id=<id>` | Return that server as a one-element list, or 404. |
+| `PUT` | `/servers/{id}` | Replace a server. The body `id` must match the path, otherwise 422; 404 when the id does not exist. |
 | `DELETE` | `/servers/{id}` | Delete a server and return it, or 404. |
 | `GET` | `/servers/search/?name=<text>` | Case-insensitive name search, or 404 when nothing matches. |
 
@@ -48,12 +48,14 @@ pip install -r requirements.txt -r requirements-dev.txt
 python -m pytest -q
 ```
 
-The tests use mongomock, so they need no database and no network. CI runs the
-same command on Python 3.10 for pushes to `main` and for pull requests.
+The tests use mongomock and the app connects to MongoDB only on first use, so
+the suite needs no database and no external network. CI runs the same command on
+Python 3.10 for pushes to `main` and for pull requests.
 
 ## Docker and Kubernetes
 
-- `Dockerfile` builds an image that runs `uvicorn app:app` on port 80.
+- `Dockerfile` builds an image on `python:3.10-slim` (fastapi, pydantic and
+  uvicorn all need 3.10 or newer) that runs `uvicorn app:app` on port 80.
 - `deployment.yaml` and `service.yaml` run that image with `MONGO_URI` set to a
   Mongo service in the same cluster. The image name in the manifest is a
   placeholder and has to be replaced with a real one.
