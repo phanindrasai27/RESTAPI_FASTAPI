@@ -1,12 +1,15 @@
+import os
+from typing import List
+
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel
-from typing import List
 from pymongo import MongoClient
 
 app = FastAPI()
 
-# Initialize MongoDB client and database
-client = MongoClient("mongodb://localhost:27017/")
+# Initialize MongoDB client and database. The URI can be overridden, which is
+# what the Dockerfile and the Kubernetes manifests do.
+client = MongoClient(os.environ.get("MONGO_URI", "mongodb://localhost:27017/"))
 db = client["server_db"]
 servers_collection = db["servers"]
 
@@ -20,8 +23,9 @@ class Server(BaseModel):
 # Create a server
 @app.post("/servers/", response_model=Server)
 def create_server(server: Server):
-    result = servers_collection.insert_one(server.dict())
-    server.id = str(result.inserted_id)
+    if servers_collection.find_one({"id": server.id}):
+        raise HTTPException(status_code=409, detail="A server with that id already exists")
+    servers_collection.insert_one(server.model_dump())
     return server
 
 # Get all servers or a specific server by ID
@@ -34,14 +38,14 @@ def get_servers(id: str = None):
         else:
             raise HTTPException(status_code=404, detail="Server not found")
     else:
-        return list(map(Server, servers_collection.find()))
+        return [Server(**document) for document in servers_collection.find()]
 
 # Update a server by ID
 @app.put("/servers/{id}", response_model=Server)
 def update_server(id: str, updated_server: Server):
     server = servers_collection.find_one({"id": id})
     if server:
-        servers_collection.replace_one({"id": id}, updated_server.dict())
+        servers_collection.replace_one({"id": id}, updated_server.model_dump())
         updated_server.id = id
         return updated_server
     else:

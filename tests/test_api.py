@@ -1,0 +1,80 @@
+import mongomock
+import pytest
+from fastapi.testclient import TestClient
+
+import app as api
+
+
+@pytest.fixture()
+def client(monkeypatch):
+    collection = mongomock.MongoClient()["server_db"]["servers"]
+    monkeypatch.setattr(api, "servers_collection", collection)
+    return TestClient(api.app)
+
+
+SERVER = {"id": "srv-1", "name": "web-01", "language": "python", "framework": "fastapi"}
+
+
+def test_create_then_get_by_id(client):
+    created = client.post("/servers/", json=SERVER)
+    assert created.status_code == 200
+    assert created.json() == SERVER
+
+    fetched = client.get("/servers/", params={"id": "srv-1"})
+    assert fetched.status_code == 200
+    assert fetched.json() == [SERVER]
+
+
+def test_create_rejects_a_duplicate_id(client):
+    assert client.post("/servers/", json=SERVER).status_code == 200
+    again = client.post("/servers/", json=SERVER)
+    assert again.status_code == 409
+
+
+def test_list_returns_every_server(client):
+    client.post("/servers/", json=SERVER)
+    client.post("/servers/", json={**SERVER, "id": "srv-2", "name": "db-01"})
+    listed = client.get("/servers/")
+    assert listed.status_code == 200
+    assert {row["id"] for row in listed.json()} == {"srv-1", "srv-2"}
+
+
+def test_get_unknown_id_is_404(client):
+    assert client.get("/servers/", params={"id": "missing"}).status_code == 404
+
+
+def test_update_replaces_a_server(client):
+    client.post("/servers/", json=SERVER)
+    updated = client.put("/servers/srv-1", json={**SERVER, "framework": "starlette"})
+    assert updated.status_code == 200
+    assert updated.json()["framework"] == "starlette"
+    assert client.get("/servers/", params={"id": "srv-1"}).json()[0]["framework"] == "starlette"
+
+
+def test_update_unknown_id_is_404(client):
+    assert client.put("/servers/missing", json=SERVER).status_code == 404
+
+
+def test_delete_removes_a_server(client):
+    client.post("/servers/", json=SERVER)
+    deleted = client.delete("/servers/srv-1")
+    assert deleted.status_code == 200
+    assert deleted.json() == SERVER
+    assert client.get("/servers/", params={"id": "srv-1"}).status_code == 404
+
+
+def test_delete_unknown_id_is_404(client):
+    assert client.delete("/servers/missing").status_code == 404
+
+
+def test_search_is_case_insensitive(client):
+    client.post("/servers/", json=SERVER)
+    client.post("/servers/", json={**SERVER, "id": "srv-2", "name": "DB-01"})
+    found = client.get("/servers/search/", params={"name": "db"})
+    assert found.status_code == 200
+    assert [row["id"] for row in found.json()] == ["srv-2"]
+
+
+def test_search_with_no_match_is_404(client):
+    client.post("/servers/", json=SERVER)
+    assert client.get("/servers/search/", params={"name": "nothing"}).status_code == 404
