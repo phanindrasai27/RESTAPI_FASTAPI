@@ -40,6 +40,11 @@ def ensure_id_index(collection):
     try:
         collection.create_index("id", unique=True)
     except OperationFailure as exc:
+        # Only a duplicate key means the data is the problem. Anything else - an
+        # unauthenticated user, a read-only server - is a different failure, and
+        # telling an operator to delete documents would send them after nothing.
+        if exc.code != 11000:
+            raise
         ids = duplicate_ids(collection)
         named = ", ".join(repr(i) for i in ids) if ids else "the server did not name them"
         raise RuntimeError(
@@ -57,9 +62,12 @@ def get_collection():
     """
     global _client
     if _client is None:
-        _client = MongoClient(os.environ.get("MONGO_URI", "mongodb://localhost:27017/"))
-        collection = _client["server_db"]["servers"]
+        client = MongoClient(os.environ.get("MONGO_URI", "mongodb://localhost:27017/"))
+        collection = client["server_db"]["servers"]
+        # The global is assigned only after the index exists: if this raises, the next
+        # call builds the index again rather than serving from a client that never had it.
         ensure_id_index(collection)
+        _client = client
         return collection
     return _client["server_db"]["servers"]
 

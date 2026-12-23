@@ -1,5 +1,6 @@
 import mongomock
 import pytest
+from pymongo.errors import OperationFailure
 from fastapi.testclient import TestClient
 
 import app as api
@@ -121,3 +122,49 @@ def test_ensure_id_index_names_the_duplicates_and_raises():
     assert "'srv-1'" in message
     assert "srv-2" not in message
     assert "duplicate ids" in message
+
+
+class _FakeClient:
+    """A client whose one database hands back the collection the test already holds."""
+
+    def __init__(self, collection):
+        self.collection = collection
+
+    def __getitem__(self, name):
+        return self if name == "server_db" else self.collection
+
+
+def test_a_failed_startup_leaves_no_client_behind_and_the_retry_builds_the_index(monkeypatch):
+    collection = mongomock.MongoClient()["server_db"]["servers"]
+    real_create = collection.create_index
+    calls = []
+
+    def flaky(*args, **kwargs):
+        calls.append(1)
+        if len(calls) == 1:
+            raise OperationFailure("E11000 duplicate key error", 11000)
+        return real_create(*args, **kwargs)
+
+    monkeypatch.setattr(collection, "create_index", flaky)
+    monkeypatch.setattr(api, "duplicate_ids", lambda c, limit=20: ["srv-1"])
+    monkeypatch.setattr(api, "MongoClient", lambda *a, **k: _FakeClient(collection))
+    monkeypatch.setattr(api, "_client", None)
+
+    with pytest.raises(RuntimeError):
+        api.get_collection()
+    assert api._client is None, "a client without the index must not be kept"
+
+    assert api.get_collection() is collection
+    assert "id_1" in collection.index_information()
+
+
+def test_a_failure_that_is_not_a_duplicate_is_raised_as_it_is(monkeypatch):
+    collection = mongomock.MongoClient()["server_db"]["servers"]
+
+    def denied(*args, **kwargs):
+        raise OperationFailure("not authorized on server_db to execute command", 13)
+
+    monkeypatch.setattr(collection, "create_index", denied)
+    with pytest.raises(OperationFailure) as caught:
+        api.ensure_id_index(collection)
+    assert caught.value.code == 13
