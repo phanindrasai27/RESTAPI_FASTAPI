@@ -20,6 +20,12 @@ uvicorn app:app --reload
 The API reads `MONGO_URI` and falls back to `mongodb://localhost:27017/`. With
 MongoDB running locally, that fallback is enough.
 
+The unique index on `id` is built at startup, before the first request is served.
+If the database already holds the same `id` twice, the index cannot be built and
+the app stops there, naming the duplicate ids: delete or merge those documents and
+start it again. A database created by this app never gets into that state; one that
+predates the index can.
+
 The Streamlit page expects the API on `http://127.0.0.1:8000`:
 
 ```bash
