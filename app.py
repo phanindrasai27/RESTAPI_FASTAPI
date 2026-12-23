@@ -1,12 +1,11 @@
 import os
+from contextlib import asynccontextmanager
 from typing import List
 
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel
 from pymongo import MongoClient
-from pymongo.errors import DuplicateKeyError
-
-app = FastAPI()
+from pymongo.errors import DuplicateKeyError, OperationFailure
 
 
 class Server(BaseModel):
@@ -18,21 +17,61 @@ class Server(BaseModel):
 
 _client = None
 
+DUPLICATE_ID_LIMIT = 20
+
+
+def duplicate_ids(collection, limit=DUPLICATE_ID_LIMIT):
+    """The ids stored more than once, most repeated first."""
+    pipeline = [{"$group": {"_id": "$id", "count": {"$sum": 1}}},
+                {"$match": {"count": {"$gt": 1}}},
+                {"$sort": {"count": -1, "_id": 1}},
+                {"$limit": limit}]
+    return [doc["_id"] for doc in collection.aggregate(pipeline)]
+
+
+def ensure_id_index(collection):
+    """Build the unique index on id, naming the duplicates if the database already has them.
+
+    The index is what keeps two concurrent creates from storing the same id twice, so it has
+    to exist before the first request is served. A database that already holds duplicate ids
+    cannot take it; that is a state an operator has to fix, and it should stop the app with
+    the ids in the message rather than surface as a 500 on whichever request came first.
+    """
+    try:
+        collection.create_index("id", unique=True)
+    except OperationFailure as exc:
+        ids = duplicate_ids(collection)
+        named = ", ".join(repr(i) for i in ids) if ids else "the server did not name them"
+        raise RuntimeError(
+            "the servers collection already holds duplicate ids, so the unique index on id "
+            f"cannot be built: {named}. Delete or merge those documents, then start again."
+        ) from exc
+
 
 def get_collection():
     """Return the servers collection, connecting on first use.
 
     Importing this module does not open a connection, so the tests and any tool
-    can import it without a MongoDB running. The id index is unique, which is
-    what keeps two concurrent creates from storing the same id twice.
+    can import it without a MongoDB running. The first call builds the unique id
+    index, and the app calls it at startup, before any request is served.
     """
     global _client
     if _client is None:
         _client = MongoClient(os.environ.get("MONGO_URI", "mongodb://localhost:27017/"))
         collection = _client["server_db"]["servers"]
-        collection.create_index("id", unique=True)
+        ensure_id_index(collection)
         return collection
     return _client["server_db"]["servers"]
+
+
+@asynccontextmanager
+async def lifespan(app):
+    """Build the index before the first request, so a bad database stops the app here."""
+    get_collection()
+    yield
+
+
+app = FastAPI(lifespan=lifespan)
 
 
 # Create a server

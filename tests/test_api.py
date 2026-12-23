@@ -87,3 +87,37 @@ def test_search_is_case_insensitive(client):
 def test_search_with_no_match_is_404(client):
     client.post("/servers/", json=SERVER)
     assert client.get("/servers/search/", params={"name": "nothing"}).status_code == 404
+
+
+def test_the_index_is_built_at_startup(monkeypatch):
+    """A request must never be the thing that builds the index."""
+    calls = []
+    monkeypatch.setattr(api, "get_collection", lambda: calls.append(1) or None)
+    with TestClient(api.app):
+        pass
+    assert calls == [1]
+
+
+def test_ensure_id_index_builds_the_unique_index():
+    collection = mongomock.MongoClient()["server_db"]["servers"]
+    collection.insert_one(SERVER)
+    api.ensure_id_index(collection)
+    assert "id_1" in collection.index_information()
+    assert collection.index_information()["id_1"]["unique"] is True
+
+
+def test_ensure_id_index_names_the_duplicates_and_raises():
+    collection = mongomock.MongoClient()["server_db"]["servers"]
+    # a database from before the index existed: the duplicates are already stored
+    if "id_1" in collection.index_information():
+        collection.drop_index("id_1")
+    row = {"id": "srv-1", "name": "web-01", "language": "python", "framework": "fastapi"}
+    collection.insert_one(dict(row))
+    collection.insert_one({**row, "name": "web-02"})
+    collection.insert_one({**row, "id": "srv-2"})
+    with pytest.raises(RuntimeError) as caught:
+        api.ensure_id_index(collection)
+    message = str(caught.value)
+    assert "'srv-1'" in message
+    assert "srv-2" not in message
+    assert "duplicate ids" in message
