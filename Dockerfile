@@ -1,7 +1,7 @@
 # Dockerfile for your FastAPI application
 
 # Use an official Python runtime as a parent image
-FROM python:3.10-slim
+FROM python:3.11-slim
 
 # Set the working directory to /app
 WORKDIR /app

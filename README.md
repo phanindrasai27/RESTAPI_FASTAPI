@@ -7,7 +7,7 @@ container, not a production service.
 
 ## Requirements
 
-- Python 3.10
+- Python 3.11
 - MongoDB, either local or reachable through `MONGO_URI`
 
 ## Setup
@@ -50,12 +50,12 @@ python -m pytest -q
 
 The tests use mongomock and the app connects to MongoDB only on first use, so
 the suite needs no database and no external network. CI runs the same command on
-Python 3.10 for pushes to `main` and for pull requests.
+Python 3.11 for pushes to `main` and for pull requests.
 
 ## Docker and Kubernetes
 
-- `Dockerfile` builds an image on `python:3.10-slim` (fastapi, pydantic and
-  uvicorn all need 3.10 or newer) that runs `uvicorn app:app` on port 80.
+- `Dockerfile` builds an image on `python:3.11-slim` (fastapi, pydantic and
+  uvicorn all need 3.11 or newer) that runs `uvicorn app:app` on port 80.
 - `deployment.yaml` and `service.yaml` run that image with `MONGO_URI` set to a
   Mongo service in the same cluster. The image name in the manifest is a
   placeholder and has to be replaced with a real one.
